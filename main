@@ -1,51 +1,65 @@
-import hmac
-import sqlite3
-from typing import Optional
+from unittest.mock import patch
+
+from main import LoginResult, login
 
 
-def get_user_by_username(username: str) -> Optional[tuple[int, str, str]]:
-    with sqlite3.connect("users.db") as conn:
-        cursor = conn.execute(
-            "SELECT id, username, password_hash FROM users WHERE username = ?",
-            (username,),
-        )
-        return cursor.fetchone()
+def test_login_returns_failure_when_username_is_missing():
+    result = login("", "password")
+
+    assert isinstance(result, LoginResult)
+    assert result.success is False
+    assert result.message == "Invalid username or password"
+    assert result.user is None
 
 
-def verify_password(password: str, password_hash: str) -> bool:
-    # Demo-safe placeholder.
-    # In production, use bcrypt, argon2, or passlib instead of plain comparison.
-    return hmac.compare_digest(password, password_hash)
+def test_login_returns_failure_when_password_is_missing():
+    result = login("alice", "")
+
+    assert result.success is False
+    assert result.message == "Invalid username or password"
+    assert result.user is None
 
 
-def login(username: str, password: str) -> dict:
-    if not username or not password:
-        return {
-            "status": "failed",
-            "message": "Username and password are required",
-        }
+@patch("main.get_user_credentials")
+def test_login_returns_failure_when_user_does_not_exist(mock_get_user_credentials):
+    mock_get_user_credentials.return_value = None
 
-    user = get_user_by_username(username)
+    result = login("alice", "password")
 
-    if user is None:
-        return {
-            "status": "failed",
-            "message": "Invalid username or password",
-        }
+    assert result.success is False
+    assert result.message == "Invalid username or password"
+    assert result.user is None
 
-    user_id, stored_username, password_hash = user
 
-    if not verify_password(password, password_hash):
-        return {
-            "status": "failed",
-            "message": "Invalid username or password",
-        }
+@patch("main.verify_password")
+@patch("main.get_user_credentials")
+def test_login_returns_failure_when_password_is_invalid(
+    mock_get_user_credentials,
+    mock_verify_password,
+):
+    mock_get_user_credentials.return_value = (1, "alice", "hashed-password")
+    mock_verify_password.return_value = False
 
-    return {
-        "status": "ok",
-        "message": "Logged in",
-        "user": {
-            "id": user_id,
-            "username": stored_username,
-        },
-    }
+    result = login("alice", "wrong-password")
+
+    assert result.success is False
+    assert result.message == "Invalid username or password"
+    assert result.user is None
+
+
+@patch("main.verify_password")
+@patch("main.get_user_credentials")
+def test_login_returns_success_when_credentials_are_valid(
+    mock_get_user_credentials,
+    mock_verify_password,
+):
+    mock_get_user_credentials.return_value = (1, "alice", "hashed-password")
+    mock_verify_password.return_value = True
+
+    result = login("alice", "correct-password")
+
+    assert result.success is True
+    assert result.message == "Logged in"
+    assert result.user is not None
+    assert result.user.id == 1
+    assert result.user.username == "alice"
